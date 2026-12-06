@@ -1,0 +1,37 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Latest releases (pandas 3 needs Python 3.11 or newer, so 3.10 gets pandas 2.x)
+          - python-version: "3.10"
+          - python-version: "3.11"
+          - python-version: "3.12"
+          - python-version: "3.13"
+          - python-version: "3.14"
+          # Oldest supported releases
+          - python-version: "3.12"
+            pins: "pandas~=2.2.0 matplotlib~=3.9.0 pypdf==3.1.0"
+    name: Python ${{ matrix.python-version }} ${{ matrix.pins && '(oldest supported)' || '(latest)' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: python -m pip install ".[test]" ${{ matrix.pins }}
+      - name: Show versions
+        run: python -c "import sys, numpy, pandas, matplotlib, pypdf; print(sys.version, numpy.__version__, pandas.__version__, matplotlib.__version__, pypdf.__version__)"
+      - name: Test
+        run: python -m pytest

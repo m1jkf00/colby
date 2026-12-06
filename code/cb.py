@@ -1719,6 +1719,7 @@ class Exhibit():
         '''
 
         curr_ax = self.panel_dict[panel_alias]
+        ser_list = [list(ser) for ser in ser_list] #Values are stacked by position, so labels on a pandas.Series must not be used for lookups
         if edge_color_list is None:
             edge_color_list = ["black"] * len(ser_list)
         if face_color_list is None:
@@ -1897,6 +1898,8 @@ class Exhibit():
         '''
 
         curr_ax = self.panel_dict[panel_alias]
+        x_obs = list(x_obs) #Values are matched by position, so labels on a pandas.Series must not be used for lookups
+        y_obs = [list(ser) for ser in y_obs]
         if edge_color_list is None:
             edge_color_list = ["black"] * len(y_obs)
         if face_color_list is None:

@@ -29,3 +29,5 @@ package-dir = {colby = "code"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Any warning raised from colby's own code fails the test it happens in.
+filterwarnings = ["error::Warning:colby"]

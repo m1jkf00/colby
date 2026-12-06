@@ -104,9 +104,9 @@ def impose_ts_xrange(ser, x_range):
     '''
     
     if isinstance(x_range[0], numbers.Number):
-        date_bounds = [pd.Timestamp(str(mdates.num2date(coord))[0:10], unit = "D") for coord in x_range]
+        date_bounds = [pd.Timestamp(str(mdates.num2date(coord))[0:10]) for coord in x_range]
     else:
-        date_bounds = [pd.Timestamp(coord, unit = "D") for coord in x_range]
+        date_bounds = [pd.Timestamp(coord) for coord in x_range]
     new_series = copy.deepcopy(ser)
     return(new_series[date_bounds[0]:(date_bounds[1] + timedelta(days = 1))])
 

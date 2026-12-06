@@ -477,6 +477,7 @@ class Exhibit():
     add_exhibit_captions
     add_exhibit_text
     save_exhibit
+    close
     add_panel_ts
     add_panel_nonts
     add_panel_sec_yaxis
@@ -638,6 +639,19 @@ class Exhibit():
         '''
 
         self.fig.savefig(filepath, orientation = self.orientation, dpi = dpi, bbox_inches = bbox)
+        return(None)
+
+
+    def close(self):
+        '''Closes the exhibit's matplotlib figure so its memory is released.
+        pyplot keeps every figure open until it is closed, so call this after an exhibit's last save_exhibit() call when building packets with many pages
+        (matplotlib warns once more than 20 figures are open). The exhibit cannot be changed or saved after it is closed.
+
+        Output:
+        close(): None, but closes self.fig
+        '''
+
+        plt.close(self.fig)
         return(None)
 
 

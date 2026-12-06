@@ -143,6 +143,7 @@ first_exhibit.add_panel_shading(curr_panel, ser4.index, ser4, ser6, alpha = .3, 
 
 first_exhibit.save_exhibit("tmp_page1.ps")
 first_exhibit.save_exhibit("tmp_page1.pdf")
+first_exhibit.close()
 
 #Starting second exhibit
 second_exhibit = cb.Exhibit([2,3], normal_font = normal_font_path, bold_font = bold_font_path, 
@@ -211,6 +212,7 @@ second_exhibit.add_panel_arrow(curr_panel, ["2019-03-31", "2019-03-31"], [-10,-5
 
 second_exhibit.save_exhibit("tmp_page2.ps")
 second_exhibit.save_exhibit("tmp_page2.pdf")
+second_exhibit.close()
 
 #Starting exhibit 3 (table exhibit)
 third_exhibit = cb.Exhibit([3,2], normal_font = normal_font_path, bold_font = bold_font_path, 
@@ -361,6 +363,7 @@ third_exhibit.add_panel_keydots(curr_panel, -1, 15, ["Dodgerblue"], color_list =
 
 third_exhibit.save_exhibit("tmp_page3.ps")
 third_exhibit.save_exhibit("tmp_page3.pdf")
+third_exhibit.close()
 
 
 #Starting exhibit 4 (cross-section graphs)
@@ -454,6 +457,7 @@ fourth_exhibit.add_panel_footnotes(curr_panel, ["The whimsical key is meant to e
 
 fourth_exhibit.save_exhibit("tmp_page4.ps")
 fourth_exhibit.save_exhibit("tmp_page4.pdf")
+fourth_exhibit.close()
 
 #Starting exhibit 5 (pie chart and form_partition() table)
 fifth_exhibit = cb.Exhibit([3,2], normal_font = "texgyreheros.gyreheros-regular.otf", bold_font = "texgyreheros.gyreheros-bold.otf", 
@@ -510,6 +514,7 @@ fifth_exhibit.add_panel_text(curr_panel, (7 * table_partition["cols"][0] + table
 
 fifth_exhibit.save_exhibit("tmp_page5.ps")
 fifth_exhibit.save_exhibit("tmp_page5.pdf")
+fifth_exhibit.close()
 
 
 cb.concat_pdf(["tmp_page1.pdf", "tmp_page2.pdf", "tmp_page3.pdf", "tmp_page4.pdf", "tmp_page5.pdf"], "sample_exhibits.pdf")

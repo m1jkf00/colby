@@ -1,3 +1,4 @@
+import matplotlib.pyplot as plt
 import pandas as pd
 import pypdf
 
@@ -39,3 +40,25 @@ def test_two_page_packet(make_exhibit, tmp_path):
     packet = tmp_path / "packet.pdf"
     cb.concat_pdf(pages, str(packet))
     assert len(pypdf.PdfReader(str(packet)).pages) == 2
+
+
+def test_close_releases_the_figure(make_exhibit, tmp_path):
+    open_before = len(plt.get_fignums())
+    exhibit = build_cs_page(make_exhibit)
+    assert len(plt.get_fignums()) == open_before + 1
+    exhibit.save_exhibit(str(tmp_path / "page.pdf"))
+    exhibit.close()
+    assert len(plt.get_fignums()) == open_before
+
+
+def test_long_packet_keeps_no_figures_open(make_exhibit, tmp_path):
+    # Without close(), every page stayed in memory and matplotlib warned after 20 figures.
+    pages = []
+    for number in range(25):
+        exhibit = build_cs_page(make_exhibit)
+        pages.append(str(tmp_path / f"page{number}.pdf"))
+        exhibit.save_exhibit(pages[-1])
+        exhibit.close()
+    cb.concat_pdf(pages, str(tmp_path / "packet.pdf"))
+    assert plt.get_fignums() == []
+    assert len(pypdf.PdfReader(str(tmp_path / "packet.pdf")).pages) == 25

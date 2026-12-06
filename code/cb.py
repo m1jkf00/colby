@@ -27,13 +27,13 @@ Exhibit
 #Python > 3.13.0
 #matplotlib > 3.9.2
 #pandas > 2.2.3
-#PyPDF2 > 3.0.1
+#pypdf > 3.1.0
 
 #Windows package versions used in testing
 #Python > 3.12.6
 #matplotlib > 3.9.2
 #pandas > 2.2.3
-#PyPDF2 > 3.0.1
+#pypdf > 3.1.0
 
 import matplotlib, matplotlib.pyplot as plt, matplotlib.font_manager as fman, matplotlib.dates as mdates, matplotlib.ticker as ticker
 import sys
@@ -43,7 +43,7 @@ from datetime import timedelta
 import copy
 import re
 import shutil
-import PyPDF2 as Pdf
+from pypdf import PdfWriter
 
 def data2fixed(coord, ax, axis = 0):
     '''Converts data coordinate (based on scale of the graph) to fixed axis coordinates (mostly lie in [-1.1, 1.1].
@@ -353,10 +353,10 @@ def concat_pdf(pdf_list, output_name):
     output_name: str specifying file name or file path of combined .pdf file to be created
 
     Output:
-    concat_ps(): None, but creates specified output file
+    concat_pdf(): None, but creates specified output file
     '''
 
-    pdf_writer = Pdf.PdfMerger()
+    pdf_writer = PdfWriter()
     for fin in pdf_list:
         pdf_writer.append(fin)
     pdf_writer.write(output_name)

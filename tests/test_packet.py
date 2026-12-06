@@ -1,4 +1,5 @@
 import pandas as pd
+import pypdf
 
 from colby import cb
 
@@ -37,4 +38,4 @@ def test_two_page_packet(make_exhibit, tmp_path):
         pages.append(str(page))
     packet = tmp_path / "packet.pdf"
     cb.concat_pdf(pages, str(packet))
-    assert packet.read_bytes().startswith(b"%PDF")
+    assert len(pypdf.PdfReader(str(packet)).pages) == 2

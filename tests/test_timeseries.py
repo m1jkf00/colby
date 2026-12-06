@@ -150,3 +150,27 @@ def test_unrecognized_frequency_raises_value_error():
         cb.center_ts_obs(make_series("ME"), "fortnightly")
     with pytest.raises(ValueError):
         cb.calc_ts_bar_width("fortnightly")
+
+
+# Month-, quarter- and year-start dates (how FRED and pd.date_range(freq="MS") give them)
+# should plot exactly where the same periods' end dates do.
+@pytest.mark.parametrize("kind", ["line", "scatter", "barstack"])
+@pytest.mark.parametrize("source", ["stored freq", "read from CSV"])
+@pytest.mark.parametrize("start_freq, end_freq", [
+    ("MS", "ME"), ("QS", "QE"), ("QS-OCT", "QE-SEP"), ("YS", "YE"), ("6MS", "6ME"),
+])
+def test_period_start_dates_plot_like_period_end_dates(make_exhibit, start_freq, end_freq, source, kind):
+    starts = make_series(start_freq, periods=12, start="2019-01-01")
+    # The same periods, dated by their last day (the first 6ME period here is Jan-Jun 2019).
+    ends = make_series(end_freq, periods=12, start="2019-06-30" if end_freq == "6ME" else "2019-01-01")
+    if source == "read from CSV":
+        if start_freq == "6MS":
+            pytest.skip("pd.infer_freq reads 6-month starts as 2 quarters")
+        starts = from_csv(starts)
+    np.testing.assert_allclose(plot_positions(make_exhibit, starts, kind),
+                               plot_positions(make_exhibit, ends, kind), rtol=0, atol=1e-6)
+
+
+def test_center_ts_obs_month_start_shorthand():
+    centered = cb.center_ts_obs(make_series("MS", start="2019-02-01"), "MS")
+    assert centered.index[0] == pd.Timestamp("2019-02-13")

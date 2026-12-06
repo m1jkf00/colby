@@ -137,9 +137,12 @@ _SHORTHAND_FREQS = {"s": "s", "min": "min", "h": "h", "d": "D", "b": "B", "w": "
 # Nominal length in days of one period, keyed by the first part of an offset's rule code ("QE" for "QE-DEC").
 # Intraday offsets are measured exactly instead.
 _NOMINAL_DAYS = {"D": 1, "B": 1, "C": 1, "W": 7, "SME": 15,
-                 "ME": 30, "BME": 30, "CBME": 30,
-                 "QE": 91, "BQE": 91,
-                 "YE": 365, "BYE": 365}
+                 "ME": 30, "MS": 30, "BME": 30, "CBME": 30,
+                 "QE": 91, "QS": 91, "BQE": 91,
+                 "YE": 365, "YS": 365, "BYE": 365}
+
+# Offsets whose dates mark the start of each period rather than the end
+_START_ANCHORED = ["MS", "QS", "YS"]
 
 _OFFSET_CLASSES = {name.lower(): obj for name, obj in vars(pd.offsets).items()
                    if isinstance(obj, type) and issubclass(obj, pd.offsets.BaseOffset)}
@@ -185,20 +188,21 @@ def _to_offset(freq):
 
 
 def _freq_info(freq):
-    '''Returns a tuple (offset, nominal length of one period in days) for any frequency _to_offset() accepts.
+    '''Returns a tuple (offset, nominal length of one period in days, whether dates mark the start of each period) for any frequency _to_offset() accepts.
     The period length is None when this module does not support the frequency (ie business hours).
     '''
 
     offset = _to_offset(freq)
     if offset is None:
-        return((None, None))
+        return((None, None, False))
+    kind = offset.rule_code.split("-")[0]
     if isinstance(offset, pd.offsets.Tick):
         period_length = offset.nanos/(24 * 60 * 60 * 10**9)
-    elif offset.rule_code.split("-")[0] in _NOMINAL_DAYS:
-        period_length = _NOMINAL_DAYS[offset.rule_code.split("-")[0]] * offset.n
+    elif kind in _NOMINAL_DAYS:
+        period_length = _NOMINAL_DAYS[kind] * offset.n
     else:
         period_length = None
-    return((offset, period_length))
+    return((offset, period_length, kind in _START_ANCHORED))
 
 
 def _infer_freq(index):
@@ -237,7 +241,8 @@ def center_ts_obs(ser, ser_freq = None, number_stacks = 1, curr_stack = 1, width
     
     Inputs:
     ser: pandas.Series whose indexes should be adjusted. Supported frequencies are minutes and hours (in any multiple), daily, business daily, weekly,
-         monthly, quarterly (any fiscal year), semiannual, and annual, with dates marking the end of each period.
+         monthly, quarterly (any fiscal year), semiannual, and annual. Monthly, quarterly, and annual dates may mark either the end of each period
+         (ie "ME", "QE", "YE") or its start (ie "MS", "QS", "YS", as FRED data comes); start dates are placed where the matching end dates would be.
          If the frequency is not supported, the Series is returned with no changes.
     ser_freq: str or pandas DateOffset indicating frequency of ser
               Accepts this module's shorthand, an element of ["min", "h", "d", "b", "w", "m", "q", "a", "y"] (not case-sensitive), which maps to ["minute", "hour", "daily", "business", "week", "month", "quarter", "annual", "annual"].
@@ -263,9 +268,11 @@ def center_ts_obs(ser, ser_freq = None, number_stacks = 1, curr_stack = 1, width
         ser_freq = getattr(new_series.index, "freq", None)
         if ser_freq is None and isinstance(new_series.index, pd.DatetimeIndex) and len(new_series) >= 3:
             ser_freq = _infer_freq(new_series.index)
-    offset, period_length = _freq_info(ser_freq)
+    offset, period_length, start_anchored = _freq_info(ser_freq)
     if period_length is None: #frequency not supported, so the series is returned unchanged
         return(new_series)
+    if start_anchored: #move each date to the last day of its period so it is centered like an end-of-period date
+        new_series.index = new_series.index + offset - timedelta(days = 1)
     
     freq_check = (offset.rule_code == "QE-DEC" and offset.n == 2 and len(new_series) > 0 and new_series.index[0].month not in [6,12])
     bar_width = width_coef * period_length/number_stacks

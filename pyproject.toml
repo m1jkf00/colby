@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "colby"
+version = "0.2.0"
+description = "Line graphs, scatterplots, bar charts, tables and pie charts for PDF chart packets, built on matplotlib"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE.txt"]
+requires-python = ">=3.10"
+dependencies = [
+    "matplotlib>=3.9",
+    "pandas>=2.2",
+    "pypdf>=3.1",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/m1jkf00/colby"
+
+[tool.setuptools]
+# The module lives in code/ but has always been imported as "from colby import cb".
+packages = ["colby"]
+package-dir = {colby = "code"}
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Any warning raised from colby's own code fails the test it happens in.
+filterwarnings = ["error::Warning:colby"]

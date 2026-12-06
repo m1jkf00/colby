@@ -27,13 +27,13 @@ Exhibit
 #Python > 3.13.0
 #matplotlib > 3.9.2
 #pandas > 2.2.3
-#PyPDF2 > 3.0.1
+#pypdf > 3.1.0
 
 #Windows package versions used in testing
 #Python > 3.12.6
 #matplotlib > 3.9.2
 #pandas > 2.2.3
-#PyPDF2 > 3.0.1
+#pypdf > 3.1.0
 
 import matplotlib, matplotlib.pyplot as plt, matplotlib.font_manager as fman, matplotlib.dates as mdates, matplotlib.ticker as ticker
 import sys
@@ -43,7 +43,9 @@ from datetime import timedelta
 import copy
 import re
 import shutil
-import PyPDF2 as Pdf
+import warnings
+from pandas.tseries.frequencies import to_offset
+from pypdf import PdfWriter
 
 def data2fixed(coord, ax, axis = 0):
     '''Converts data coordinate (based on scale of the graph) to fixed axis coordinates (mostly lie in [-1.1, 1.1].
@@ -104,9 +106,9 @@ def impose_ts_xrange(ser, x_range):
     '''
     
     if isinstance(x_range[0], numbers.Number):
-        date_bounds = [pd.Timestamp(str(mdates.num2date(coord))[0:10], unit = "D") for coord in x_range]
+        date_bounds = [pd.Timestamp(str(mdates.num2date(coord))[0:10]) for coord in x_range]
     else:
-        date_bounds = [pd.Timestamp(coord, unit = "D") for coord in x_range]
+        date_bounds = [pd.Timestamp(coord) for coord in x_range]
     new_series = copy.deepcopy(ser)
     return(new_series[date_bounds[0]:(date_bounds[1] + timedelta(days = 1))])
 
@@ -128,11 +130,96 @@ def period_to_ts(ser):
     return(output) 
 
 
+# Shorthand accepted for ser_freq arguments (not case-sensitive), mapped to pandas frequency aliases
+_SHORTHAND_FREQS = {"s": "s", "min": "min", "h": "h", "d": "D", "b": "B", "w": "W-SUN",
+                    "m": "ME", "q": "QE-DEC", "a": "YE-DEC", "y": "YE-DEC"}
+
+# Nominal length in days of one period, keyed by the first part of an offset's rule code ("QE" for "QE-DEC").
+# Intraday offsets are measured exactly instead.
+_NOMINAL_DAYS = {"D": 1, "B": 1, "C": 1, "W": 7, "SME": 15,
+                 "ME": 30, "MS": 30, "BME": 30, "CBME": 30,
+                 "QE": 91, "QS": 91, "BQE": 91,
+                 "YE": 365, "YS": 365, "BYE": 365}
+
+# Offsets whose dates mark the start of each period rather than the end
+_START_ANCHORED = ["MS", "QS", "YS"]
+
+_OFFSET_CLASSES = {name.lower(): obj for name, obj in vars(pd.offsets).items()
+                   if isinstance(obj, type) and issubclass(obj, pd.offsets.BaseOffset)}
+_OFFSET_KEYWORDS = {"startingmonth": "startingMonth", "month": "month", "weekday": "weekday", "day_of_month": "day_of_month"}
+
+
+def _to_offset(freq):
+    '''Converts any of the frequency forms this module accepts into a pandas DateOffset.
+    Accepts DateOffsets, pandas frequency aliases (ie "ME", "QE-SEP", "W-SUN", "5min"), this module's shorthand
+    (ie "m", "6m", "q", "2q", "a", "y", "w", "d", "b", "h", "2h", "min", "5min"; not case-sensitive), and the printed
+    form of an offset (ie "<MonthEnd>", "<6 * MonthEnds>", "<Week: weekday=6>").
+    Returns None if freq is None and raises ValueError if freq is not recognized.
+    '''
+
+    if freq is None or isinstance(freq, pd.offsets.BaseOffset):
+        return(freq)
+    if not isinstance(freq, str):
+        return(to_offset(freq))
+    freq_str = freq.strip()
+    if re.search(r'[<>:*\s]', freq_str): #printed form of an offset
+        parts = re.fullmatch(r'<?\s*(?:(\d+)\s*\*?\s*)?([A-Za-z]+)\s*(?::\s*([^>]*?))?\s*>?', freq_str)
+        if parts is not None:
+            name = parts.group(2).lower()
+            offset_class = _OFFSET_CLASSES.get(name, _OFFSET_CLASSES.get(name.rstrip("s")))
+            keywords = dict()
+            try:
+                for pair in (parts.group(3) or "").split(","):
+                    if "=" in pair:
+                        key, value = pair.split("=", 1)
+                        keywords[_OFFSET_KEYWORDS.get(key.strip().lower(), key.strip())] = int(value)
+                if offset_class is not None:
+                    return(offset_class(int(parts.group(1) or 1), **keywords))
+            except (TypeError, ValueError):
+                pass
+        raise ValueError(f'Unrecognized frequency: {freq!r}')
+    shorthand = re.fullmatch(r'(\d*)(s|min|h|d|b|w|m|q|a|y)', freq_str, flags = re.IGNORECASE)
+    if shorthand is not None:
+        freq_str = shorthand.group(1) + _SHORTHAND_FREQS[shorthand.group(2).lower()]
+    try:
+        return(to_offset(freq_str))
+    except ValueError:
+        raise ValueError(f'Unrecognized frequency: {freq!r}') from None
+
+
+def _freq_info(freq):
+    '''Returns a tuple (offset, nominal length of one period in days, whether dates mark the start of each period) for any frequency _to_offset() accepts.
+    The period length is None when this module does not support the frequency (ie business hours).
+    '''
+
+    offset = _to_offset(freq)
+    if offset is None:
+        return((None, None, False))
+    kind = offset.rule_code.split("-")[0]
+    if isinstance(offset, pd.offsets.Tick):
+        period_length = offset.nanos/(24 * 60 * 60 * 10**9)
+    elif kind in _NOMINAL_DAYS:
+        period_length = _NOMINAL_DAYS[kind] * offset.n
+    else:
+        period_length = None
+    return((offset, period_length, kind in _START_ANCHORED))
+
+
+def _infer_freq(index):
+    '''pd.infer_freq without the pandas 3 notice that it will return a DateOffset instead of a str (this module accepts both).'''
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message = "A future version of pandas will return a BaseOffset")
+        return(pd.infer_freq(index))
+
+
 def calc_ts_bar_width(freq, number_stacks = 1, width_coef = 1):
     '''Determines appropriate width of barstacks given frequency of the time series and the number of stacks to be plotted side-by-side.
 
     Inputs:
-    freq: str indicating frequency of the series. Expected to be an element of this list: ["<Minute>", "<Hour>", "<Day>", "<BusinessDay>", "Week: weekday=6>", "<MonthEnd>", "<QuarterEnd: startingMonth=12>", "<2 * QuarterEnds: startingMonth=12>", "<YearEnd: month=12>"]
+    freq: frequency of the series. Accepts a pandas DateOffset (ie ser.index.freq), a pandas frequency alias (ie "ME", "QE-DEC", "W-SUN", "5min"),
+          the shorthand described under center_ts_obs (ie "m", "6m", "2q"), or the printed form of an offset (ie "<MonthEnd>", "<6 * MonthEnds>", "<Week: weekday=6>").
+          Raises ValueError if the frequency is not supported.
     number_stacks: int indicating numbers of stacks to be plotted side_by_side
     width_coef: int or float to be applied as a coefficient to automatically determined width of bars
                 Defaults to 1.
@@ -141,17 +228,10 @@ def calc_ts_bar_width(freq, number_stacks = 1, width_coef = 1):
     calc_ts_bar_width(): float indicating width of bars to be plotted
     '''
 
-    freq_dict = {"<Minute>": 1/(60*24), "<Hour>": 1/24, 
-                 "<Day>": 1, "<BusinessDay>": 1,
-                 "<MonthEnd>": 30, "<6 * MonthEnds>": 180, "<QuarterEnd: startingMonth=12>": 91, 
-                 "<2 * QuarterEnds: startingMonth=12>": 182, "<YearEnd: month=12>": 365}
-    for i in [5, 10, 15, 20, 30]:
-        freq_dict[f'<{str(i)} Minutes>'] = i/(60 * 24)
-    for i in [2, 3, 4, 6, 8, 12]:
-        freq_dict[f'<{str(i)} Hours>'] = i/24
-    for x in range(0,7):
-        freq_dict["<Week: weekday=" + str(x) + ">"] = 7
-    return(width_coef * freq_dict[freq]/number_stacks)
+    period_length = _freq_info(freq)[1]
+    if period_length is None:
+        raise ValueError(f'Cannot determine a bar width for frequency {freq!r}. If the series has no stored or inferable frequency, pass ser_freq.')
+    return(width_coef * period_length/number_stacks)
 
 
 def center_ts_obs(ser, ser_freq = None, number_stacks = 1, curr_stack = 1, width_coef = 1, pos_adj = 0):
@@ -160,13 +240,16 @@ def center_ts_obs(ser, ser_freq = None, number_stacks = 1, curr_stack = 1, width
     The adjustment is altered in the case of barcharts with multiple stacks in order to fit all stacks in the appropriate time period.
     
     Inputs:
-    ser: pandas.Series whose indexes should be adjusted. The series' frequency is expected to be in ["<Minute>", "<Hour>", "<Day>", "<BusinessDay>", "Week: weekday=6>", "<MonthEnd>", "<QuarterEnd: startingMonth=12>", "<2 * QuarterEnds: startingMonth=12>", "<YearEnd: month=12>"]
-         If not, the Series is returned with no changes.
-    ser_freq: str indicating frequency of ser
-              Should be an element of ["min", "h", "d", "b", "w", "m", "q", "a", "y"] (not case-sensitive), which maps to ["minute", "hour", "daily", "business", "week", "month", "quarter", "annual", "annual"].
-              You may supply "5", "10", "15", "20", or "30" as a prefix to "min" (ie "5min"); "2", "3", "4", "6", "8", or "12" as a prefix to "h"; "6" as a prefix for "m"; or "2" as a prefix to "q" to apply a skip parameter.
-              Defaults to None, in which case this function tries to automatically determine the frequency based on ser's attributes.
-              This argument is only useful when ser does not have a freq attribute (occassionally happens when ser is subsetted down to 1 observation).
+    ser: pandas.Series whose indexes should be adjusted. Supported frequencies are minutes and hours (in any multiple), daily, business daily, weekly,
+         monthly, quarterly (any fiscal year), semiannual, and annual. Monthly, quarterly, and annual dates may mark either the end of each period
+         (ie "ME", "QE", "YE") or its start (ie "MS", "QS", "YS", as FRED data comes); start dates are placed where the matching end dates would be.
+         If the frequency is not supported, the Series is returned with no changes.
+    ser_freq: str or pandas DateOffset indicating frequency of ser
+              Accepts this module's shorthand, an element of ["min", "h", "d", "b", "w", "m", "q", "a", "y"] (not case-sensitive), which maps to ["minute", "hour", "daily", "business", "week", "month", "quarter", "annual", "annual"].
+              You may supply a number as a prefix to any of these to apply a skip parameter (ie "5min", "2h", "6m", or "2q").
+              Also accepts pandas frequency aliases (ie "ME", "QE-SEP", "W-SUN", "15min") and DateOffsets.
+              Defaults to None, in which case this function uses ser's index's freq attribute, or pd.infer_freq if that is not set.
+              This argument is only useful when the frequency cannot be determined that way (ie when ser has been subsetted down to 1 or 2 observations).
     number_stacks: int indicating how many stacks of bars are to be expected
                    The default of 1 provides appropriate behavior for line graphs, scatterplots, and barcharts with just 1 stack.
     curr_stack: int indicating which stack this series belongs in. This should lie between 1 and number_stacks
@@ -182,37 +265,21 @@ def center_ts_obs(ser, ser_freq = None, number_stacks = 1, curr_stack = 1, width
 
     new_series = copy.deepcopy(ser)
     if ser_freq is None:
-        ser_freq = str(new_series.index.freq)
-    else:
-        shorthand_freq_dict = {"min": "<Minute>", "h": "<Hour>", "d": "<Day>", "b": "<BusinessDay>",
-                               "w": "Week: weekday=6>", "m": "<MonthEnd>", "6m": "<6 * MonthEnds>", "q": "<QuarterEnd: startingMonth=12>", 
-                               "2q": "<2 * QuarterEnds: startingMonth=12>", "a": "<YearEnd: month=12>", "y": "<YearEnd: month=12>"}
-        for i in [5, 10, 15, 20, 30]:
-            shorthand_freq_dict[f'{str(i)}min'] = f'<{str(i)} Minutes>'
-        for i in [2, 3, 4, 6, 8, 12]:
-            shorthand_freq_dict[f'{str(i)}h'] = f'<{str(i)} Hours>'
-        for dict_value in list(shorthand_freq_dict.values()):
-            shorthand_freq_dict[dict_value.lower()] = dict_value
-            
-        ser_freq = shorthand_freq_dict[ser_freq.lower()]
-    freq_dict = {"<Minute>": 1/(60*24), "<Hour>": 1/24,
-                 "<Day>": 1, "<BusinessDay>": 1,
-                 "<MonthEnd>": 30, "<6 * MonthEnd>": 180, "<QuarterEnd: startingMonth=12>": 91, 
-                 "<2 * QuarterEnds: startingMonth=12>": 182, "<YearEnd: month=12>": 365}
-    for i in [5, 10, 15, 20, 30]:
-        freq_dict[f'<{str(i)} Minutes>'] = i/(60 * 24)
-    for i in [2, 3, 4, 6, 8, 12]:
-        freq_dict[f'<{str(i)} Hours>'] = i/24
-    for x in range(0,7):
-        freq_dict["<Week: weekday=" + str(x) + ">"] = 7
+        ser_freq = getattr(new_series.index, "freq", None)
+        if ser_freq is None and isinstance(new_series.index, pd.DatetimeIndex) and len(new_series) >= 3:
+            ser_freq = _infer_freq(new_series.index)
+    offset, period_length, start_anchored = _freq_info(ser_freq)
+    if period_length is None: #frequency not supported, so the series is returned unchanged
+        return(new_series)
+    if start_anchored: #move each date to the last day of its period so it is centered like an end-of-period date
+        new_series.index = new_series.index + offset - timedelta(days = 1)
     
-    freq_check = (ser_freq == "<2 * QuarterEnds: startingMonth=12>" and new_series.index[0].month not in [6,12])
-    period_length = freq_dict[ser_freq]
+    freq_check = (offset.rule_code == "QE-DEC" and offset.n == 2 and len(new_series) > 0 and new_series.index[0].month not in [6,12])
     bar_width = width_coef * period_length/number_stacks
     
     if freq_check: #special treatment for when semi-annual series is already centered
         new_series.index = (new_series.index + timedelta(days = period_length/2)) - timedelta(days = ((.5 - width_coef/2) * period_length) + ((curr_stack - .5) * bar_width) - pos_adj)
-    elif ser_freq in freq_dict.keys():
+    else:
         new_series.index = new_series.index - timedelta(days = ((.5 - width_coef/2) * period_length) + ((curr_stack - .5) * bar_width) - pos_adj)
     return(new_series)
 
@@ -264,7 +331,8 @@ def gen_ts_tick_label_range(start, end, freq, skip = ""):
     for intraday_freq in ["S", "MIN", "H"]:
         freq_dict[intraday_freq] = intraday_freq.lower()
     
-    return(list(pd.date_range(start, end, freq = f'{str(skip)}{freq_dict[freq]}{"S" * (freq_dict[freq] not in ["S", "MIN", "H", "D", "B", "W"])}')))
+    #Monthly, quarterly, and annual ranges use the start of each period ("MS", "QS", "YS")
+    return(list(pd.date_range(start, end, freq = f'{str(skip)}{freq_dict[freq]}{"S" * (freq_dict[freq] in ["M", "Q", "Y"])}')))
 
 
 def format_month_irregular(date_obj):
@@ -353,10 +421,10 @@ def concat_pdf(pdf_list, output_name):
     output_name: str specifying file name or file path of combined .pdf file to be created
 
     Output:
-    concat_ps(): None, but creates specified output file
+    concat_pdf(): None, but creates specified output file
     '''
 
-    pdf_writer = Pdf.PdfMerger()
+    pdf_writer = PdfWriter()
     for fin in pdf_list:
         pdf_writer.append(fin)
     pdf_writer.write(output_name)
@@ -409,6 +477,7 @@ class Exhibit():
     add_exhibit_captions
     add_exhibit_text
     save_exhibit
+    close
     add_panel_ts
     add_panel_nonts
     add_panel_sec_yaxis
@@ -570,6 +639,19 @@ class Exhibit():
         '''
 
         self.fig.savefig(filepath, orientation = self.orientation, dpi = dpi, bbox_inches = bbox)
+        return(None)
+
+
+    def close(self):
+        '''Closes the exhibit's matplotlib figure so its memory is released.
+        pyplot keeps every figure open until it is closed, so call this after an exhibit's last save_exhibit() call when building packets with many pages
+        (matplotlib warns once more than 20 figures are open). The exhibit cannot be changed or saved after it is closed.
+
+        Output:
+        close(): None, but closes self.fig
+        '''
+
+        plt.close(self.fig)
         return(None)
 
 
@@ -1317,10 +1399,11 @@ class Exhibit():
         Inputs:
         panel_alias: the panel alias for the chart to add a line plot to.
         ser: pd.Series to be plotted. ser should have a PeriodIndex or DatetimeIndex.
-        ser_freq: str indicating frequency of ser
-                  Should be an element of ["min", "h", "d", "b", "w", "m", "q", "a", "y"] (not case-sensitive), which maps to ["minute", "hour", "daily", "business", "week", "month", "quarter", "annual", "annual"].
-                  You may supply "5", "10", "15", "20", or "30" as a prefix to "min" (ie "5min"); "2", "3", "4", "6", "8", or "12" as a prefix to "h"; "6" as a prefix for "m"; or "2" as a prefix to "q" to apply a skip parameter.
-                  Defaults to None, in which case an attempt is made to determine the frequency based on ser's attributes.
+        ser_freq: str or pandas DateOffset indicating frequency of ser
+                  Accepts an element of ["min", "h", "d", "b", "w", "m", "q", "a", "y"] (not case-sensitive), which maps to ["minute", "hour", "daily", "business", "week", "month", "quarter", "annual", "annual"].
+                  You may supply a number as a prefix to any of these to apply a skip parameter (ie "5min", "2h", "6m", or "2q").
+                  Also accepts pandas frequency aliases (ie "ME", "QE-SEP", "W-SUN", "15min") and DateOffsets.
+                  Defaults to None, in which case an attempt is made to determine the frequency based on ser's attributes (or with pd.infer_freq).
                   This argument is only useful when ser does not have a freq attribute (when dealing with pd.Datetime, also occassionally happens when ser is subsetted down to 1 observation).
         number_stacks: positive int specifying how many separate stacks (with overlapping date coverage) are to be plotted on this panel (used for centering purposes)
                        Defaults to 1. Should only be altered when trying to align a line series with a dodge bar chart (HEAVILY discouraged).
@@ -1354,28 +1437,20 @@ class Exhibit():
         curr_ax = self.panel_dict[panel_alias]
         x_range = curr_ax.get_xlim()
         
-        if type(ser_freq) is str:
-            ser_freq_dict = {x: x.upper() for x in ["min", "h", "d", "b", "w", "m", "6m", "q", "2q", "a", "y"]}
-            ser_freq_dict["a"] = "Y"
-            for x in ["", "5", "10", "15", "20", "30"]:
-                ser_freq_dict[f'{x}min'] = f'{x}min'
-            
-            for x in ["", "2", "3", "4", "6", "8", "12"]:
-                ser_freq_dict[f'{x}h'] = f'{x}h'
-            
-            ser_freq_obj = pd.Period("1970-01-01", freq = ser_freq_dict[ser_freq.lower()]).freq
+        if ser_freq is not None:
+            ser_freq_obj = ser_freq
         else:
             if hasattr(ser.index, "freq"):
                 if ser.index.freq is not None:
                     ser_freq_obj = ser.index.freq
                 else:
                     assert len(ser) >= 3, "ser has no stored freq and is not long enough for pd.infer_freq(), so you must specify ser_freq as an argument. See docstring for details."
-                    ser_freq_obj = pd.infer_freq(ser.index)
+                    ser_freq_obj = _infer_freq(ser.index)
             else:
                 assert len(ser) >= 3, "ser has no stored freq and is not long enough for pd.infer_freq(), so you must specify ser_freq as an argument. See docstring for details."
-                ser_freq_obj = pd.infer_freq(ser.index)
+                ser_freq_obj = _infer_freq(ser.index)
         
-        curr_ax.plot(center_ts_obs(impose_ts_xrange(period_to_ts(ser), x_range), str(ser_freq_obj), number_stacks, curr_stack, bar_width_coef, pos_adj), color = line_color, linestyle = line_style, linewidth = line_width, marker = marker_type, markersize = marker_size, alpha = alpha)
+        curr_ax.plot(center_ts_obs(impose_ts_xrange(period_to_ts(ser), x_range), ser_freq_obj, number_stacks, curr_stack, bar_width_coef, pos_adj), color = line_color, linestyle = line_style, linewidth = line_width, marker = marker_type, markersize = marker_size, alpha = alpha)
         return(None)
 
 
@@ -1385,10 +1460,11 @@ class Exhibit():
         Inputs:
         panel_alias: the panel alias for the chart to add a line plot to.
         ser: pd.Series to be plotted. ser should have a PeriodIndex or DatetimeIndex.
-        ser_freq: str indicating frequency of ser
-                  Should be an element of ["min", "h", "d", "b", "w", "m", "q", "a", "y"] (not case-sensitive), which maps to ["minute", "hour", "daily", "business", "week", "month", "quarter", "annual", "annual"].
-                  You may supply "5", "10", "15", "20", or "30" as a prefix to "min" (ie "5min"); "2", "3", "4", "6", "8", or "12" as a prefix to "h"; "6" as a prefix for "m"; or "2" as a prefix to "q" to apply a skip parameter.
-                  Defaults to None, in which case an attempt is made to determine the frequency based on ser's attributes.
+        ser_freq: str or pandas DateOffset indicating frequency of ser
+                  Accepts an element of ["min", "h", "d", "b", "w", "m", "q", "a", "y"] (not case-sensitive), which maps to ["minute", "hour", "daily", "business", "week", "month", "quarter", "annual", "annual"].
+                  You may supply a number as a prefix to any of these to apply a skip parameter (ie "5min", "2h", "6m", or "2q").
+                  Also accepts pandas frequency aliases (ie "ME", "QE-SEP", "W-SUN", "15min") and DateOffsets.
+                  Defaults to None, in which case an attempt is made to determine the frequency based on ser's attributes (or with pd.infer_freq).
                   This argument is only useful when ser does not have a freq attribute (when dealing with pd.Datetime, also occassionally happens when ser is subsetted down to 1 observation).
         number_stacks: positive int specifying how many separate stacks (with overlapping date coverage) are to be plotted on this panel (used for centering purposes)
                        Defaults to 1. Should only be altered when trying to align a scatter series with a dodge bar chart.
@@ -1417,28 +1493,20 @@ class Exhibit():
         curr_ax = self.panel_dict[panel_alias]
         x_range = curr_ax.get_xlim()
         
-        if type(ser_freq) is str:
-            ser_freq_dict = {x: x.upper() for x in ["min", "h", "d", "b", "w", "m", "6m", "q", "2q", "a", "y"]}
-            ser_freq_dict["a"] = "Y"
-            for x in ["", "5", "10", "15", "20", "30"]:
-                ser_freq_dict[f'{x}min'] = f'{x}min'
-            
-            for x in ["", "2", "3", "4", "6", "8", "12"]:
-                ser_freq_dict[f'{x}h'] = f'{x}h'
-            
-            ser_freq_obj = pd.Period("1970-01-01", freq = ser_freq_dict[ser_freq.lower()]).freq
+        if ser_freq is not None:
+            ser_freq_obj = ser_freq
         else:
             if hasattr(ser.index, "freq"):
                 if ser.index.freq is not None:
                     ser_freq_obj = ser.index.freq
                 else:
                     assert len(ser) >= 3, "ser has no stored freq and is not long enough for pd.infer_freq(), so you must specify ser_freq as an argument. See docstring for details."
-                    ser_freq_obj = pd.infer_freq(ser.index)
+                    ser_freq_obj = _infer_freq(ser.index)
             else:
                 assert len(ser) >= 3, "ser has no stored freq and is not long enough for pd.infer_freq(), so you must specify ser_freq as an argument. See docstring for details."
-                ser_freq_obj = pd.infer_freq(ser.index)
+                ser_freq_obj = _infer_freq(ser.index)
         
-        curr_ax.plot(center_ts_obs(impose_ts_xrange(period_to_ts(ser), x_range), str(ser_freq_obj), number_stacks, curr_stack, bar_width_coef, pos_adj), linestyle = "None", marker = scatter_type, color = scatter_color, markersize = scatter_size, alpha = alpha)
+        curr_ax.plot(center_ts_obs(impose_ts_xrange(period_to_ts(ser), x_range), ser_freq_obj, number_stacks, curr_stack, bar_width_coef, pos_adj), linestyle = "None", marker = scatter_type, color = scatter_color, markersize = scatter_size, alpha = alpha)
         return(None)
 
 
@@ -1450,10 +1518,11 @@ class Exhibit():
         Inputs:
         panel_alias: the panel alias for the chart to add a bar stack to.
         ser_list: list of pd.Series to be plotted. Each Series should have a PeriodIndex or DatetimeIndex with the same frequency.
-        ser_freq: str indicating frequency of the series in ser_list
-                  Should be an element of ["min", "h", "d", "b", "w", "m", "q", "a", "y"] (not case-sensitive), which maps to ["minute", "hour", "daily", "business", "week", "month", "quarter", "annual", "annual"].
-                  You may supply "5", "10", "15", "20", or "30" as a prefix to "min" (ie "5min"); "2", "3", "4", "6", "8", or "12" as a prefix to "h"; "6" as a prefix for "m"; or "2" as a prefix to "q" to apply a skip parameter.
-                  Defaults to None, in which case an attempt is made to determine the frequency based on the series' attributes.
+        ser_freq: str or pandas DateOffset indicating frequency of the series in ser_list
+                  Accepts an element of ["min", "h", "d", "b", "w", "m", "q", "a", "y"] (not case-sensitive), which maps to ["minute", "hour", "daily", "business", "week", "month", "quarter", "annual", "annual"].
+                  You may supply a number as a prefix to any of these to apply a skip parameter (ie "5min", "2h", "6m", or "2q").
+                  Also accepts pandas frequency aliases (ie "ME", "QE-SEP", "W-SUN", "15min") and DateOffsets.
+                  Defaults to None, in which case an attempt is made to determine the frequency based on the series' attributes (or with pd.infer_freq).
                   This argument is only useful when ser does not have a freq attribute (when dealing with pd.Datetime, also occassionally happens when ser is subsetted down to 1 observation).
         number_stacks: positive int specifying how many separate stacks (with overlapping date coverage) are to be plotted on this panel (used for centering purposes)
                        Defaults to 1.
@@ -1496,31 +1565,23 @@ class Exhibit():
         if line_width_list is None:
             line_width_list = [1] * len(ser_list)
         
-        if type(ser_freq) is str:
-            ser_freq_dict = {x: x.upper() for x in ["min", "h", "d", "b", "w", "m", "6m", "q", "2q", "a", "y"]}
-            ser_freq_dict["a"] = "Y"
-            for x in ["", "5", "10", "15", "20", "30"]:
-                ser_freq_dict[f'{x}min'] = f'{x}min'
-            
-            for x in ["", "2", "3", "4", "6", "8", "12"]:
-                ser_freq_dict[f'{x}h'] = f'{x}h'
-            
-            ser_freq_obj = pd.Period("1970-01-01", freq = ser_freq_dict[ser_freq.lower()]).freq
+        if ser_freq is not None:
+            ser_freq_obj = ser_freq
         else:
             if hasattr(ser_list[0].index, "freq"):
                 if ser_list[0].index.freq is not None:
                     ser_freq_obj = ser_list[0].index.freq
                 else:
                     assert len(ser_list[0]) >= 3, "ser_list[0] has no stored freq and is not long enough for pd.infer_freq(), so you must specify ser_freq as an argument. See docstring for details."
-                    ser_freq_obj = pd.infer_freq(ser_list[0].index)
+                    ser_freq_obj = _infer_freq(ser_list[0].index)
             else:
                 assert len(ser_list[0]) >= 3, "ser_list[0] has no stored freq and is not long enough for pd.infer_freq(), so you must specify ser_freq as an argument. See docstring for details."
-                ser_freq_obj = pd.infer_freq(ser_list[0].index)
+                ser_freq_obj = _infer_freq(ser_list[0].index)
         
-        bar_width = calc_ts_bar_width(str(ser_freq_obj), number_stacks, width_coef = bar_width_coef)
+        bar_width = calc_ts_bar_width(ser_freq_obj, number_stacks, width_coef = bar_width_coef)
         x_range = curr_ax.get_xlim()
         
-        centered_list = [center_ts_obs(impose_ts_xrange(period_to_ts(ser), x_range), str(ser_freq_obj), number_stacks, curr_stack, bar_width_coef, pos_adj) for ser in ser_list]
+        centered_list = [center_ts_obs(impose_ts_xrange(period_to_ts(ser), x_range), ser_freq_obj, number_stacks, curr_stack, bar_width_coef, pos_adj) for ser in ser_list]
         all_index = centered_list[0].index
         for ser_num in range(1,len(centered_list)):
             all_index = all_index.append(centered_list[ser_num].index)
@@ -1672,6 +1733,7 @@ class Exhibit():
         '''
 
         curr_ax = self.panel_dict[panel_alias]
+        ser_list = [list(ser) for ser in ser_list] #Values are stacked by position, so labels on a pandas.Series must not be used for lookups
         if edge_color_list is None:
             edge_color_list = ["black"] * len(ser_list)
         if face_color_list is None:
@@ -1850,6 +1912,8 @@ class Exhibit():
         '''
 
         curr_ax = self.panel_dict[panel_alias]
+        x_obs = list(x_obs) #Values are matched by position, so labels on a pandas.Series must not be used for lookups
+        y_obs = [list(ser) for ser in y_obs]
         if edge_color_list is None:
             edge_color_list = ["black"] * len(y_obs)
         if face_color_list is None:
@@ -1985,17 +2049,19 @@ class Exhibit():
             curr_ax.tick_params(axis = 'y', which = 'major', length = major_length, width = major_width)
             curr_ax.tick_params(axis = 'y', which = 'minor', length = minor_length, width = minor_width)
             curr_ax.yaxis.set_minor_locator(ticker.FixedLocator(actual_tick_pos))
+            #The tick labels below already label the end of the axis when it is in tick_pos and falls on the label_skip pattern
+            end_labeled = add_minor_labels and major_pos[0] in tick_pos and (tick_pos.index(major_pos[0]) % label_skip) == 0
             for side in side_list:
                 curr_ax.spines[side].set_color(color)
                 for i in range(len(tick_pos)):
-                    if ((i % label_skip) == 0) and (tick_pos[i] != major_pos or not major_at_end):
+                    if (i % label_skip) == 0:
                         if add_minor_labels and not (len(side_list) == 2 and side == "left"):
                             curr_ax.text(side_dict[side][0], data2fixed(tick_pos[i] + (label_yoffset * (num_range[1] - num_range[0])), curr_ax, 1), 
                                          label_fmt.format(tick_pos[i]), horizontalalignment = side_dict[side][1], color = color, 
                                          fontproperties = self.font_dict['normal'], fontsize = font_size, transform = curr_ax.transAxes)
                 if major_at_end:
                     curr_ax.yaxis.set_major_locator(ticker.FixedLocator(major_pos))
-                    if ((major_pos in tick_pos and (i % label_skip) == 0) or (major_pos not in tick_pos and ((i + 1) % label_skip) == 0)) and add_major_label and not (len(side_list) == 2 and side == "left"):
+                    if (len(tick_pos) % label_skip) == 0 and add_major_label and not end_labeled and not (len(side_list) == 2 and side == "left"):
                         curr_ax.text(side_dict[side][0], data2fixed(major_pos[0] + (label_yoffset * (num_range[1] - num_range[0])), curr_ax, 1), 
                                      label_fmt.format(major_pos[0]), horizontalalignment = side_dict[side][1], color = color, 
                                      fontproperties = self.font_dict['normal'], fontsize = font_size, transform = curr_ax.transAxes)
@@ -2048,17 +2114,19 @@ class Exhibit():
             curr_ax.tick_params(axis = 'x', which = 'major', length = major_length, width = major_width)
             curr_ax.tick_params(axis = 'x', which = 'minor', length = minor_length, width = minor_width)
             curr_ax.xaxis.set_minor_locator(ticker.FixedLocator(actual_tick_pos))
+            #The tick labels below already label the end of the axis when it is in tick_pos and falls on the label_skip pattern
+            end_labeled = add_minor_labels and major_pos[0] in tick_pos and (tick_pos.index(major_pos[0]) % label_skip) == 0
             for side in side_list:
                 curr_ax.spines[side].set_color(color)
                 for i in range(len(tick_pos)):
-                    if (i % label_skip == 0) and (tick_pos[i] != major_pos or not major_at_end):
+                    if (i % label_skip) == 0:
                         if add_minor_labels and not (len(side_list) == 2 and side == "top"):
                             curr_ax.text(data2fixed(tick_pos[i] + (label_xoffset * (num_range[1] - num_range[0])), curr_ax, 0), side_dict[side][0],
                                          label_fmt.format(tick_pos[i]), horizontalalignment = "center", verticalalignment = side_dict[side][1], color = color, 
                                          fontproperties = self.font_dict['normal'], fontsize = font_size, transform = curr_ax.transAxes)
                 if major_at_end:
                     curr_ax.xaxis.set_major_locator(ticker.FixedLocator(major_pos))
-                    if ((major_pos in tick_pos and (i % label_skip) == 0) or (major_pos not in tick_pos and ((i + 1) % label_skip) == 0)) and add_major_label and not (len(side_list) == 2 and side == "top"):
+                    if (len(tick_pos) % label_skip) == 0 and add_major_label and not end_labeled and not (len(side_list) == 2 and side == "top"):
                         curr_ax.text(data2fixed(major_pos[0] + (label_xoffset * (num_range[1] - num_range[0])), curr_ax, 0), side_dict[side][0],
                                      label_fmt.format(major_pos[0]), horizontalalignment = "center", verticalalignment = side_dict[side][1], color = color, 
                                      fontproperties = self.font_dict['normal'], fontsize = font_size, transform = curr_ax.transAxes)
@@ -2097,7 +2165,7 @@ class Exhibit():
         major_width: float specifying width of major ticks in points
                      Defaults to 1.3
         label_fmt: str specifying date format to use for printing labels
-                   Must be specified if label_dates != None
+                   Must be specified if label_dates != None (unless irregular_month_fmt is True), or a ValueError is raised
                    Common choices are "%Y" for 4-digit year and "%b" for 3-letter month. 
                    See https://stackabuse.com/how-to-format-dates-in-python/ for additional options.
         irregular_month_fmt: boolean indicating whether the date labels should be formatted using irregular month abbreviations (3-letters and a period, except for May, June, July, and Sept.)
@@ -2145,8 +2213,7 @@ class Exhibit():
             major_pos = []
         if label_dates is not None:
             if label_fmt is None and not irregular_month_fmt:
-                print("label_fmt must be specified or irregular_month_fmt set to True if label_dates argument is provided.")
-                return(None)
+                raise ValueError("label_fmt must be specified or irregular_month_fmt set to True if label_dates argument is provided.")
             else:
                 if label_dates_freqs is None:
                     redo = False
@@ -2174,7 +2241,7 @@ class Exhibit():
                             
                         else:
                             assert len(label_dates) >= 3, "label_dates does not have stored freq information and is too short for pd.infer_freq(), so you must specify a freq using label_dates_freqs or infer_freq_from_fmt. See docstring for details."
-                            label_dates_freqs = [pd.infer_freq(label_dates)] * len(label_dates)
+                            label_dates_freqs = [_infer_freq(label_dates)] * len(label_dates)
                 else:
                     assert len(label_dates_freqs) in [1, len(label_dates)], "label_dates_freqs must be either one-element long or the same length as label_dates."
                     if len(label_dates_freqs) != len(label_dates):

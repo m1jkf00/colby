@@ -1,14 +1,24 @@
 import sys
 import os
+import matplotlib
 import pandas as pd
 from datetime import datetime
 from colby import cb
 
 ### The following variables should be set according to individual users' file organization
-normal_font_path = "texgyreheros.gyreheros-regular.otf"
-bold_font_path = "texgyreheros.gyreheros-bold.otf"
-italic_font_path = "texgyreheros.gyreheros-italic.otf"
-bold_italic_font_path = "texgyreheros.gyreheros-bolditalic.otf"
+# Any .otf or .ttf files will do. These examples use TeX Gyre Heros, a free Helvetica clone (https://ctan.org/pkg/tex-gyre-heros).
+# If its files are not in font_folder, the DejaVu Sans fonts that ship with matplotlib are used instead.
+font_folder = "."
+normal_font_path = os.path.join(font_folder, "texgyreheros.gyreheros-regular.otf")
+bold_font_path = os.path.join(font_folder, "texgyreheros.gyreheros-bold.otf")
+italic_font_path = os.path.join(font_folder, "texgyreheros.gyreheros-italic.otf")
+bold_italic_font_path = os.path.join(font_folder, "texgyreheros.gyreheros-bolditalic.otf")
+if not os.path.exists(normal_font_path):
+    dejavu_folder = os.path.join(matplotlib.get_data_path(), "fonts", "ttf")
+    normal_font_path = os.path.join(dejavu_folder, "DejaVuSans.ttf")
+    bold_font_path = os.path.join(dejavu_folder, "DejaVuSans-Bold.ttf")
+    italic_font_path = os.path.join(dejavu_folder, "DejaVuSans-Oblique.ttf")
+    bold_italic_font_path = os.path.join(dejavu_folder, "DejaVuSans-BoldOblique.ttf")
 
 first_exhibit = cb.Exhibit([3,2], normal_font = normal_font_path, bold_font = bold_font_path, 
                      italic_font = italic_font_path, bold_italic_font = bold_italic_font_path, h_space = .4) #h_space argument adds vertical space between charts to make room for footnotes
@@ -143,6 +153,7 @@ first_exhibit.add_panel_shading(curr_panel, ser4.index, ser4, ser6, alpha = .3, 
 
 first_exhibit.save_exhibit("tmp_page1.ps")
 first_exhibit.save_exhibit("tmp_page1.pdf")
+first_exhibit.close()
 
 #Starting second exhibit
 second_exhibit = cb.Exhibit([2,3], normal_font = normal_font_path, bold_font = bold_font_path, 
@@ -211,6 +222,7 @@ second_exhibit.add_panel_arrow(curr_panel, ["2019-03-31", "2019-03-31"], [-10,-5
 
 second_exhibit.save_exhibit("tmp_page2.ps")
 second_exhibit.save_exhibit("tmp_page2.pdf")
+second_exhibit.close()
 
 #Starting exhibit 3 (table exhibit)
 third_exhibit = cb.Exhibit([3,2], normal_font = normal_font_path, bold_font = bold_font_path, 
@@ -361,6 +373,7 @@ third_exhibit.add_panel_keydots(curr_panel, -1, 15, ["Dodgerblue"], color_list =
 
 third_exhibit.save_exhibit("tmp_page3.ps")
 third_exhibit.save_exhibit("tmp_page3.pdf")
+third_exhibit.close()
 
 
 #Starting exhibit 4 (cross-section graphs)
@@ -454,10 +467,11 @@ fourth_exhibit.add_panel_footnotes(curr_panel, ["The whimsical key is meant to e
 
 fourth_exhibit.save_exhibit("tmp_page4.ps")
 fourth_exhibit.save_exhibit("tmp_page4.pdf")
+fourth_exhibit.close()
 
 #Starting exhibit 5 (pie chart and form_partition() table)
-fifth_exhibit = cb.Exhibit([3,2], normal_font = "texgyreheros.gyreheros-regular.otf", bold_font = "texgyreheros.gyreheros-bold.otf", 
-                     italic_font = "texgyreheros.gyreheros-italic.otf", bold_italic_font = "texgyreheros.gyreheros-bolditalic.otf")
+fifth_exhibit = cb.Exhibit([3,2], normal_font = normal_font_path, bold_font = bold_font_path, 
+                     italic_font = italic_font_path, bold_italic_font = bold_italic_font_path)
 fifth_exhibit.add_exhibit_title("Final Exhibit")
 fifth_exhibit.add_exhibit_captions("Left Caption", datetime.today().strftime("%Y-%m-%d %H:%M"))
 
@@ -510,6 +524,7 @@ fifth_exhibit.add_panel_text(curr_panel, (7 * table_partition["cols"][0] + table
 
 fifth_exhibit.save_exhibit("tmp_page5.ps")
 fifth_exhibit.save_exhibit("tmp_page5.pdf")
+fifth_exhibit.close()
 
 
 cb.concat_pdf(["tmp_page1.pdf", "tmp_page2.pdf", "tmp_page3.pdf", "tmp_page4.pdf", "tmp_page5.pdf"], "sample_exhibits.pdf")

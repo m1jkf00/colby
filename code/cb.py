@@ -2165,7 +2165,7 @@ class Exhibit():
         major_width: float specifying width of major ticks in points
                      Defaults to 1.3
         label_fmt: str specifying date format to use for printing labels
-                   Must be specified if label_dates != None
+                   Must be specified if label_dates != None (unless irregular_month_fmt is True), or a ValueError is raised
                    Common choices are "%Y" for 4-digit year and "%b" for 3-letter month. 
                    See https://stackabuse.com/how-to-format-dates-in-python/ for additional options.
         irregular_month_fmt: boolean indicating whether the date labels should be formatted using irregular month abbreviations (3-letters and a period, except for May, June, July, and Sept.)
@@ -2213,8 +2213,7 @@ class Exhibit():
             major_pos = []
         if label_dates is not None:
             if label_fmt is None and not irregular_month_fmt:
-                print("label_fmt must be specified or irregular_month_fmt set to True if label_dates argument is provided.")
-                return(None)
+                raise ValueError("label_fmt must be specified or irregular_month_fmt set to True if label_dates argument is provided.")
             else:
                 if label_dates_freqs is None:
                     redo = False

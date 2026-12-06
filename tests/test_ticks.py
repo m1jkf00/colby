@@ -34,3 +34,11 @@ def test_hourly_panel_with_six_hour_ticks(make_exhibit):
     exhibit.format_panel_ts_xaxis("p", minor_pos=ticks, label_dates=ticks[:-1], label_fmt="%H:%M")
     labels = [text.get_text() for text in exhibit.panel_dict["p"].texts]
     assert labels == ["00:00", "06:00", "12:00", "18:00"] * 2
+
+
+def test_label_dates_without_a_format_raises(make_exhibit):
+    exhibit = make_exhibit()
+    exhibit.add_panel_ts("p", ["2019-01-01", "2020-12-31"], 0, 0)
+    with pytest.raises(ValueError, match="label_fmt"):
+        exhibit.format_panel_ts_xaxis("p", minor_pos=cb.gen_ts_tick_label_range("2019-01-01", "2020-12-31", "Q"),
+                                      label_dates=cb.gen_ts_tick_label_range("2019-01-01", "2020-12-31", "Y"))

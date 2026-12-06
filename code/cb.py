@@ -331,7 +331,8 @@ def gen_ts_tick_label_range(start, end, freq, skip = ""):
     for intraday_freq in ["S", "MIN", "H"]:
         freq_dict[intraday_freq] = intraday_freq.lower()
     
-    return(list(pd.date_range(start, end, freq = f'{str(skip)}{freq_dict[freq]}{"S" * (freq_dict[freq] not in ["S", "MIN", "H", "D", "B", "W"])}')))
+    #Monthly, quarterly, and annual ranges use the start of each period ("MS", "QS", "YS")
+    return(list(pd.date_range(start, end, freq = f'{str(skip)}{freq_dict[freq]}{"S" * (freq_dict[freq] in ["M", "Q", "Y"])}')))
 
 
 def format_month_irregular(date_obj):

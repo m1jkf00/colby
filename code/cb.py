@@ -2035,17 +2035,19 @@ class Exhibit():
             curr_ax.tick_params(axis = 'y', which = 'major', length = major_length, width = major_width)
             curr_ax.tick_params(axis = 'y', which = 'minor', length = minor_length, width = minor_width)
             curr_ax.yaxis.set_minor_locator(ticker.FixedLocator(actual_tick_pos))
+            #The tick labels below already label the end of the axis when it is in tick_pos and falls on the label_skip pattern
+            end_labeled = add_minor_labels and major_pos[0] in tick_pos and (tick_pos.index(major_pos[0]) % label_skip) == 0
             for side in side_list:
                 curr_ax.spines[side].set_color(color)
                 for i in range(len(tick_pos)):
-                    if ((i % label_skip) == 0) and (tick_pos[i] != major_pos or not major_at_end):
+                    if (i % label_skip) == 0:
                         if add_minor_labels and not (len(side_list) == 2 and side == "left"):
                             curr_ax.text(side_dict[side][0], data2fixed(tick_pos[i] + (label_yoffset * (num_range[1] - num_range[0])), curr_ax, 1), 
                                          label_fmt.format(tick_pos[i]), horizontalalignment = side_dict[side][1], color = color, 
                                          fontproperties = self.font_dict['normal'], fontsize = font_size, transform = curr_ax.transAxes)
                 if major_at_end:
                     curr_ax.yaxis.set_major_locator(ticker.FixedLocator(major_pos))
-                    if ((major_pos in tick_pos and (i % label_skip) == 0) or (major_pos not in tick_pos and ((i + 1) % label_skip) == 0)) and add_major_label and not (len(side_list) == 2 and side == "left"):
+                    if (len(tick_pos) % label_skip) == 0 and add_major_label and not end_labeled and not (len(side_list) == 2 and side == "left"):
                         curr_ax.text(side_dict[side][0], data2fixed(major_pos[0] + (label_yoffset * (num_range[1] - num_range[0])), curr_ax, 1), 
                                      label_fmt.format(major_pos[0]), horizontalalignment = side_dict[side][1], color = color, 
                                      fontproperties = self.font_dict['normal'], fontsize = font_size, transform = curr_ax.transAxes)
@@ -2098,17 +2100,19 @@ class Exhibit():
             curr_ax.tick_params(axis = 'x', which = 'major', length = major_length, width = major_width)
             curr_ax.tick_params(axis = 'x', which = 'minor', length = minor_length, width = minor_width)
             curr_ax.xaxis.set_minor_locator(ticker.FixedLocator(actual_tick_pos))
+            #The tick labels below already label the end of the axis when it is in tick_pos and falls on the label_skip pattern
+            end_labeled = add_minor_labels and major_pos[0] in tick_pos and (tick_pos.index(major_pos[0]) % label_skip) == 0
             for side in side_list:
                 curr_ax.spines[side].set_color(color)
                 for i in range(len(tick_pos)):
-                    if (i % label_skip == 0) and (tick_pos[i] != major_pos or not major_at_end):
+                    if (i % label_skip) == 0:
                         if add_minor_labels and not (len(side_list) == 2 and side == "top"):
                             curr_ax.text(data2fixed(tick_pos[i] + (label_xoffset * (num_range[1] - num_range[0])), curr_ax, 0), side_dict[side][0],
                                          label_fmt.format(tick_pos[i]), horizontalalignment = "center", verticalalignment = side_dict[side][1], color = color, 
                                          fontproperties = self.font_dict['normal'], fontsize = font_size, transform = curr_ax.transAxes)
                 if major_at_end:
                     curr_ax.xaxis.set_major_locator(ticker.FixedLocator(major_pos))
-                    if ((major_pos in tick_pos and (i % label_skip) == 0) or (major_pos not in tick_pos and ((i + 1) % label_skip) == 0)) and add_major_label and not (len(side_list) == 2 and side == "top"):
+                    if (len(tick_pos) % label_skip) == 0 and add_major_label and not end_labeled and not (len(side_list) == 2 and side == "top"):
                         curr_ax.text(data2fixed(major_pos[0] + (label_xoffset * (num_range[1] - num_range[0])), curr_ax, 0), side_dict[side][0],
                                      label_fmt.format(major_pos[0]), horizontalalignment = "center", verticalalignment = side_dict[side][1], color = color, 
                                      fontproperties = self.font_dict['normal'], fontsize = font_size, transform = curr_ax.transAxes)
